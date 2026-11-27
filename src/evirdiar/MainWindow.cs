@@ -23,7 +23,11 @@ internal sealed class MainWindow : Window
     private readonly TextBox volumeLabel = new() { Watermark = Text.Translate("Drive label (optional)"), MaxLength = 32 };
     private readonly StackPanel rows = new() { Spacing = 8 };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock editorStatus = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel editorForm;
+    private Window? editor;
     private bool configuring;
+    private Profile? editing;
 
     public MainWindow()
     {
@@ -49,12 +53,12 @@ internal sealed class MainWindow : Window
                     VerticalAlignment = VerticalAlignment.Center }
             }
         };
-        var form = new StackPanel
+        editorForm = new StackPanel
         {
+            Margin = new Thickness(24),
             Spacing = 10,
             Children =
             {
-                new TextBlock { Text = Evirdiar.Text.Translate("Add a drive"), FontSize = 19, FontWeight = FontWeight.SemiBold },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
                     Children = { remote, letter, Action("Configure storage", async () =>
                     {
@@ -66,7 +70,10 @@ internal sealed class MainWindow : Window
                 new TextBlock { Text = Evirdiar.Text.Translate("Proxy URL (optional)") }, proxy,
                 volumeLabel,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { readOnly, automatic, networkDrive } },
-                Action("Save drive", () => Run(Add))
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+                    Children = { Action("Save drive", () => Run(SaveDrive)),
+                        Action("Cancel", () => Run(() => editor?.Close())) } },
+                editorStatus
             }
         };
         var logon = new CheckBox { Content = Text.Translate("Start at sign-in"), IsChecked = ReadStartup() };
@@ -85,7 +92,8 @@ internal sealed class MainWindow : Window
             Content = new StackPanel
             {
                 Margin = new Thickness(28), Spacing = 18,
-                Children = { heading, form, new Separator(), new TextBlock { Text = Evirdiar.Text.Translate("Drives"), FontSize = 19,
+                Children = { heading, Action("Add a drive", () => OpenEditorAsync(null)), new Separator(),
+                    new TextBlock { Text = Evirdiar.Text.Translate("Drives"), FontSize = 19,
                     FontWeight = FontWeight.SemiBold }, rows, logon, status }
             }
         };
@@ -127,7 +135,7 @@ internal sealed class MainWindow : Window
         {
             button.IsEnabled = false;
             try { await action(); }
-            catch (Exception ex) { status.Text = ex.Message; }
+            catch (Exception ex) { (editor is null ? status : editorStatus).Text = ex.Message; }
             finally { button.IsEnabled = true; }
         };
         return button;
@@ -141,21 +149,81 @@ internal sealed class MainWindow : Window
 
     private async Task RefreshRemotes()
     {
+        var selected = remote.SelectedItem as string ?? editing?.Remote;
         var remotes = await engine.ListRemotesAsync();
         remote.ItemsSource = remotes;
-        remote.SelectedIndex = remotes.Length > 0 ? 0 : -1;
+        remote.SelectedIndex = selected is not null ? Array.IndexOf(remotes, selected) :
+            remotes.Length > 0 ? 0 : -1;
     }
 
-    private void Add()
+    private async Task OpenEditorAsync(Profile? item)
+    {
+        ResetForm();
+        if (item is not null) BeginEdit(item);
+        editorStatus.Text = null;
+        var dialog = new Window
+        {
+            Title = item is null ? Text.Translate("Add a drive") : $"{Text.Translate("Edit drive")} {item.Drive}",
+            Width = 570,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanResize = false,
+            Content = editorForm
+        };
+        editor = dialog;
+        try { await dialog.ShowDialog(this); }
+        finally
+        {
+            dialog.Content = null;
+            editor = null;
+            editing = null;
+        }
+    }
+
+    private void BeginEdit(Profile item)
+    {
+        editing = item;
+        remote.SelectedItem = item.Remote;
+        letter.SelectedItem = item.Drive;
+        proxy.Text = item.Proxy;
+        volumeLabel.Text = item.VolumeLabel;
+        readOnly.IsChecked = item.ReadOnly;
+        automatic.IsChecked = item.Automatic;
+        networkDrive.IsChecked = item.NetworkDrive;
+    }
+
+    private void ResetForm()
+    {
+        editing = null;
+        remote.SelectedIndex = remote.ItemCount > 0 ? 0 : -1;
+        letter.SelectedIndex = 0;
+        proxy.Text = null;
+        volumeLabel.Text = null;
+        readOnly.IsChecked = false;
+        automatic.IsChecked = false;
+        networkDrive.IsChecked = true;
+    }
+
+    private void SaveDrive()
     {
         var label = volumeLabel.Text?.Trim();
         var profile = new Profile((string?)remote.SelectedItem ?? "", (string?)letter.SelectedItem ?? "",
             proxy.Text?.Trim() ?? "", readOnly.IsChecked == true, automatic.IsChecked == true,
             networkDrive.IsChecked == true, string.IsNullOrEmpty(label) ? null : label);
         Rclone.Validate(profile);
-        if (profiles.Any(p => p.Drive == profile.Drive)) throw new InvalidOperationException("This drive letter already has a profile.");
-        Replace([.. profiles, profile]);
+        if (profiles.Any(p => p != editing && p.Drive == profile.Drive))
+            throw new InvalidOperationException("This drive letter already has a profile.");
+        if (editing is { } previous)
+        {
+            if (engine.Running(previous.Drive))
+                throw new InvalidOperationException("Disconnect the drive before saving changes.");
+            Replace(profiles.Select(p => p == previous ? profile : p).ToList());
+            retry.Remove(previous.Drive);
+        }
+        else
+            Replace([.. profiles, profile]);
         if (profile.Automatic) retry[profile.Drive] = DateTimeOffset.MinValue;
+        editor?.Close();
     }
 
     private void Replace(List<Profile> updated)
@@ -176,12 +244,20 @@ internal sealed class MainWindow : Window
             try { engine.Mount(profile); }
             catch (Exception ex) { status.Text = $"{profile.Drive} {ex.Message}"; }
         }
+        RefreshDriveRows();
+    }
+
+    private void RefreshDriveRows()
+    {
+        var drives = Environment.GetLogicalDrives();
         foreach (var row in rows.Children.OfType<StackPanel>())
         {
             var profile = (Profile)row.Tag!;
             var running = engine.Running(profile.Drive);
-            var mounted = running && Environment.GetLogicalDrives().Contains(profile.Drive + @"\", StringComparer.OrdinalIgnoreCase);
+            var mounted = running && drives.Contains(profile.Drive + @"\", StringComparer.OrdinalIgnoreCase);
             ((TextBlock)row.Children[1]).Text = Text.Translate(mounted ? "Mounted" : running ? "Connecting" : "Disconnected");
+            ((Button)row.Children[2]).Content = Text.Translate(running ? "Disconnect" : "Connect");
+            ((Button)row.Children[3]).IsEnabled = mounted;
         }
     }
 
@@ -198,21 +274,33 @@ internal sealed class MainWindow : Window
                     new TextBlock { Text = $"{item.Drive}  {item.VolumeLabel ?? item.Remote}", Width = 155, TextTrimming = TextTrimming.CharacterEllipsis,
                         VerticalAlignment = VerticalAlignment.Center },
                     new TextBlock { Width = 105, VerticalAlignment = VerticalAlignment.Center },
-                    Action("Mount", () => Run(() =>
+                    Action("Connect", () => Run(() =>
                     {
-                        engine.Mount(item);
-                        if (item.Automatic) retry[item.Drive] = DateTimeOffset.UtcNow.AddSeconds(30);
+                        if (engine.Running(item.Drive))
+                        {
+                            retry.Remove(item.Drive);
+                            engine.Stop(item.Drive);
+                        }
+                        else
+                        {
+                            engine.Mount(item);
+                            if (item.Automatic) retry[item.Drive] = DateTimeOffset.UtcNow.AddSeconds(30);
+                        }
+                        RefreshDriveRows();
                     })),
-                    Action("Stop", () => Run(() => { retry.Remove(item.Drive); engine.Stop(item.Drive); })),
+                    Action("Open", () => Run(() =>
+                        Process.Start(new ProcessStartInfo(item.Drive + @"\") { UseShellExecute = true }))),
+                    Action("Edit", () => OpenEditorAsync(item)),
                     Action("Remove profile", () => Run(() =>
                     {
                         retry.Remove(item.Drive);
                         engine.Stop(item.Drive);
                         Replace(profiles.Where(p => p != item).ToList());
+                        if (editing == item) ResetForm();
                     }))
                 }
             });
         }
-        RefreshMounts();
+        RefreshDriveRows();
     }
 }
