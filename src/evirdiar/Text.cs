@@ -9,6 +9,8 @@ internal static class Text
         string[]? translations = english switch
         {
             "Read only" => new[] { "只读", "唯讀", "읽기 전용", "読み取り専用" },
+            "Network drive" => ["网络驱动器", "網路磁碟機", "네트워크 드라이브", "ネットワークドライブ"],
+            "Drive label (optional)" => ["驱动器名称（可选）", "磁碟機名稱（選用）", "드라이브 이름(선택 사항)", "ドライブ名（任意）"],
             "Reconnect automatically" => ["自动重新连接", "自動重新連線", "자동으로 다시 연결", "自動で再接続"],
             "Add a drive" => ["添加驱动器", "新增磁碟機", "드라이브 추가", "ドライブを追加"],
             "Configure storage" => ["配置存储", "設定儲存空間", "저장소 구성", "ストレージを設定"],

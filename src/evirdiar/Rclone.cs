@@ -4,7 +4,8 @@ using System.Text.RegularExpressions;
 
 namespace Evirdiar;
 
-internal sealed record Profile(string Remote, string Drive, string Proxy, bool ReadOnly, bool Automatic);
+internal sealed record Profile(string Remote, string Drive, string Proxy, bool ReadOnly, bool Automatic,
+    bool NetworkDrive = false, string? VolumeLabel = null);
 
 internal sealed class Rclone : IDisposable
 {
@@ -29,6 +30,8 @@ internal sealed class Rclone : IDisposable
 
     public static void Validate(Profile profile)
     {
+        if (profile.VolumeLabel is { } label && (label.Length > 32 || label.Any(char.IsControl)))
+            throw new ArgumentException("The drive label must be at most 32 characters and contain no control characters.");
         if (!Regex.IsMatch(profile.Remote, @"\A[\p{L}\p{N}_ .-]+\z") || string.IsNullOrWhiteSpace(profile.Remote)
             || !Regex.IsMatch(profile.Drive, @"\A[D-Z]:\z"))
             throw new ArgumentException("Select a configured remote and a drive letter from D: to Z:.");
@@ -101,6 +104,12 @@ internal sealed class Rclone : IDisposable
             "--cache-dir", Path.Combine(DirectoryPath, "cache"),
             "--log-file", Path.Combine(DirectoryPath, $"mount-{profile.Drive[0]}.log"));
         if (profile.ReadOnly) command.ArgumentList.Add("--read-only");
+        if (profile.NetworkDrive) command.ArgumentList.Add("--network-mode");
+        if (!string.IsNullOrEmpty(profile.VolumeLabel))
+        {
+            command.ArgumentList.Add("--volname");
+            command.ArgumentList.Add(profile.VolumeLabel);
+        }
         foreach (var variable in new[] { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY" })
             command.Environment.Remove(variable);
         if (profile.Proxy.Length > 0)

@@ -19,6 +19,8 @@ internal sealed class MainWindow : Window
     private readonly TextBox proxy = new() { Watermark = "http://proxy.example:8080" };
     private readonly CheckBox readOnly = new() { Content = Text.Translate("Read only") };
     private readonly CheckBox automatic = new() { Content = Text.Translate("Reconnect automatically") };
+    private readonly CheckBox networkDrive = new() { Content = Text.Translate("Network drive"), IsChecked = true };
+    private readonly TextBox volumeLabel = new() { Watermark = Text.Translate("Drive label (optional)"), MaxLength = 32 };
     private readonly StackPanel rows = new() { Spacing = 8 };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private bool configuring;
@@ -62,7 +64,8 @@ internal sealed class MainWindow : Window
                         finally { configuring = false; }
                     }) } },
                 new TextBlock { Text = Evirdiar.Text.Translate("Proxy URL (optional)") }, proxy,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { readOnly, automatic } },
+                volumeLabel,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { readOnly, automatic, networkDrive } },
                 Action("Save drive", () => Run(Add))
             }
         };
@@ -145,8 +148,10 @@ internal sealed class MainWindow : Window
 
     private void Add()
     {
+        var label = volumeLabel.Text?.Trim();
         var profile = new Profile((string?)remote.SelectedItem ?? "", (string?)letter.SelectedItem ?? "",
-            proxy.Text?.Trim() ?? "", readOnly.IsChecked == true, automatic.IsChecked == true);
+            proxy.Text?.Trim() ?? "", readOnly.IsChecked == true, automatic.IsChecked == true,
+            networkDrive.IsChecked == true, string.IsNullOrEmpty(label) ? null : label);
         Rclone.Validate(profile);
         if (profiles.Any(p => p.Drive == profile.Drive)) throw new InvalidOperationException("This drive letter already has a profile.");
         Replace([.. profiles, profile]);
@@ -190,7 +195,7 @@ internal sealed class MainWindow : Window
                 Tag = item, Orientation = Orientation.Horizontal, Spacing = 10,
                 Children =
                 {
-                    new TextBlock { Text = $"{item.Drive}  {item.Remote}", Width = 170, TextTrimming = TextTrimming.CharacterEllipsis,
+                    new TextBlock { Text = $"{item.Drive}  {item.VolumeLabel ?? item.Remote}", Width = 155, TextTrimming = TextTrimming.CharacterEllipsis,
                         VerticalAlignment = VerticalAlignment.Center },
                     new TextBlock { Width = 105, VerticalAlignment = VerticalAlignment.Center },
                     Action("Mount", () => Run(() =>
