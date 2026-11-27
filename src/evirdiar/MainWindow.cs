@@ -1,0 +1,213 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Microsoft.Win32;
+
+namespace Evirdiar;
+
+internal sealed class MainWindow : Window
+{
+    private readonly Rclone engine = new();
+    private readonly List<Profile> profiles;
+    private readonly Dictionary<string, DateTimeOffset> retry = new();
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly ComboBox remote = new() { MinWidth = 220 };
+    private readonly ComboBox letter = new() { ItemsSource = Enumerable.Range('D', 23).Select(c => $"{(char)c}:").ToArray(), SelectedIndex = 0 };
+    private readonly TextBox proxy = new() { Watermark = "http://proxy.example:8080" };
+    private readonly CheckBox readOnly = new() { Content = Text.Translate("Read only") };
+    private readonly CheckBox automatic = new() { Content = Text.Translate("Reconnect automatically") };
+    private readonly StackPanel rows = new() { Spacing = 8 };
+    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
+    private bool configuring;
+
+    public MainWindow()
+    {
+        Title = "evirdiar";
+        Width = 800;
+        Height = 570;
+        MinWidth = 600;
+        MinHeight = 450;
+        try { profiles = engine.Load(); }
+        catch (Exception ex)
+        {
+            profiles = [];
+            status.Text = ex.Message;
+        }
+
+        var heading = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 14,
+            Children =
+            {
+                Logo(),
+                new TextBlock { Text = "evirdiar", FontSize = 30, FontWeight = FontWeight.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center }
+            }
+        };
+        var form = new StackPanel
+        {
+            Spacing = 10,
+            Children =
+            {
+                new TextBlock { Text = Evirdiar.Text.Translate("Add a drive"), FontSize = 19, FontWeight = FontWeight.SemiBold },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+                    Children = { remote, letter, Action("Configure storage", async () =>
+                    {
+                        if (configuring) return;
+                        configuring = true;
+                        try { await engine.ConfigureAsync(); await RefreshRemotes(); }
+                        finally { configuring = false; }
+                    }) } },
+                new TextBlock { Text = Evirdiar.Text.Translate("Proxy URL (optional)") }, proxy,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { readOnly, automatic } },
+                Action("Save drive", () => Run(Add))
+            }
+        };
+        var logon = new CheckBox { Content = Text.Translate("Start at sign-in"), IsChecked = ReadStartup() };
+        logon.IsCheckedChanged += (_, _) =>
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+                if (logon.IsChecked == true) key.SetValue("evirdiar", $"\"{Environment.ProcessPath}\"");
+                else key.DeleteValue("evirdiar", false);
+            }
+            catch (Exception ex) { status.Text = ex.Message; }
+        };
+        Content = new ScrollViewer
+        {
+            Content = new StackPanel
+            {
+                Margin = new Thickness(28), Spacing = 18,
+                Children = { heading, form, new Separator(), new TextBlock { Text = Evirdiar.Text.Translate("Drives"), FontSize = 19,
+                    FontWeight = FontWeight.SemiBold }, rows, logon, status }
+            }
+        };
+        foreach (var item in profiles.Where(p => p.Automatic)) retry[item.Drive] = DateTimeOffset.MinValue;
+        RenderRows();
+        Opened += async (_, _) =>
+        {
+            try { await RefreshRemotes(); } catch (Exception ex) { status.Text = ex.Message; }
+            timer.Start();
+        };
+        timer.Tick += (_, _) => RefreshMounts();
+        Closed += (_, _) => { timer.Stop(); engine.Dispose(); };
+    }
+
+    private static Control Logo()
+    {
+        var grid = new Grid { Width = 36, Height = 36, ColumnDefinitions = new("*,*"), RowDefinitions = new("*,*") };
+        var colors = new[] { "#FF9B55", "#FB733D", "#F25931", "#D8462D" };
+        for (var i = 0; i < colors.Length; i++)
+        {
+            var tile = new Border { Background = Brush.Parse(colors[i]), Margin = new Thickness(1), CornerRadius = new CornerRadius(2) };
+            Grid.SetRow(tile, i / 2);
+            Grid.SetColumn(tile, i % 2);
+            grid.Children.Add(tile);
+        }
+        return grid;
+    }
+
+    private static bool ReadStartup()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+        return key?.GetValue("evirdiar") is string;
+    }
+
+    private Button Action(string label, Func<Task> action)
+    {
+        var button = new Button { Content = Text.Translate(label) };
+        button.Click += async (_, _) =>
+        {
+            button.IsEnabled = false;
+            try { await action(); }
+            catch (Exception ex) { status.Text = ex.Message; }
+            finally { button.IsEnabled = true; }
+        };
+        return button;
+    }
+
+    private static Task Run(Action action)
+    {
+        action();
+        return Task.CompletedTask;
+    }
+
+    private async Task RefreshRemotes()
+    {
+        var remotes = await engine.ListRemotesAsync();
+        remote.ItemsSource = remotes;
+        remote.SelectedIndex = remotes.Length > 0 ? 0 : -1;
+    }
+
+    private void Add()
+    {
+        var profile = new Profile((string?)remote.SelectedItem ?? "", (string?)letter.SelectedItem ?? "",
+            proxy.Text?.Trim() ?? "", readOnly.IsChecked == true, automatic.IsChecked == true);
+        Rclone.Validate(profile);
+        if (profiles.Any(p => p.Drive == profile.Drive)) throw new InvalidOperationException("This drive letter already has a profile.");
+        Replace([.. profiles, profile]);
+        if (profile.Automatic) retry[profile.Drive] = DateTimeOffset.MinValue;
+    }
+
+    private void Replace(List<Profile> updated)
+    {
+        engine.Save(updated);
+        profiles.Clear();
+        profiles.AddRange(updated);
+        RenderRows();
+    }
+
+    private void RefreshMounts()
+    {
+        foreach (var profile in profiles)
+        {
+            if (engine.Running(profile.Drive) || !retry.TryGetValue(profile.Drive, out var due) || due > DateTimeOffset.UtcNow)
+                continue;
+            retry[profile.Drive] = DateTimeOffset.UtcNow.AddSeconds(30);
+            try { engine.Mount(profile); }
+            catch (Exception ex) { status.Text = $"{profile.Drive} {ex.Message}"; }
+        }
+        foreach (var row in rows.Children.OfType<StackPanel>())
+        {
+            var profile = (Profile)row.Tag!;
+            var running = engine.Running(profile.Drive);
+            var mounted = running && Environment.GetLogicalDrives().Contains(profile.Drive + @"\", StringComparer.OrdinalIgnoreCase);
+            ((TextBlock)row.Children[1]).Text = Text.Translate(mounted ? "Mounted" : running ? "Connecting" : "Disconnected");
+        }
+    }
+
+    private void RenderRows()
+    {
+        rows.Children.Clear();
+        foreach (var item in profiles)
+        {
+            rows.Children.Add(new StackPanel
+            {
+                Tag = item, Orientation = Orientation.Horizontal, Spacing = 10,
+                Children =
+                {
+                    new TextBlock { Text = $"{item.Drive}  {item.Remote}", Width = 170, TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Width = 105, VerticalAlignment = VerticalAlignment.Center },
+                    Action("Mount", () => Run(() =>
+                    {
+                        engine.Mount(item);
+                        if (item.Automatic) retry[item.Drive] = DateTimeOffset.UtcNow.AddSeconds(30);
+                    })),
+                    Action("Stop", () => Run(() => { retry.Remove(item.Drive); engine.Stop(item.Drive); })),
+                    Action("Remove profile", () => Run(() =>
+                    {
+                        retry.Remove(item.Drive);
+                        engine.Stop(item.Drive);
+                        Replace(profiles.Where(p => p != item).ToList());
+                    }))
+                }
+            });
+        }
+        RefreshMounts();
+    }
+}

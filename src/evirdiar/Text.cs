@@ -1,0 +1,39 @@
+using System.Globalization;
+
+namespace Evirdiar;
+
+internal static class Text
+{
+    public static string Translate(string english)
+    {
+        string[]? translations = english switch
+        {
+            "Read only" => new[] { "只读", "唯讀", "읽기 전용", "読み取り専用" },
+            "Reconnect automatically" => ["自动重新连接", "自動重新連線", "자동으로 다시 연결", "自動で再接続"],
+            "Add a drive" => ["添加驱动器", "新增磁碟機", "드라이브 추가", "ドライブを追加"],
+            "Configure storage" => ["配置存储", "設定儲存空間", "저장소 구성", "ストレージを設定"],
+            "Proxy URL (optional)" => ["代理 URL（可选）", "代理伺服器 URL（選用）", "프록시 URL(선택 사항)", "プロキシ URL（任意）"],
+            "Save drive" => ["保存驱动器", "儲存磁碟機", "드라이브 저장", "ドライブを保存"],
+            "Start at sign-in" => ["登录时启动", "登入時啟動", "로그인 시 시작", "サインイン時に起動"],
+            "Drives" => ["驱动器", "磁碟機", "드라이브", "ドライブ"],
+            "Mounted" => ["已挂载", "已掛載", "마운트됨", "マウント済み"],
+            "Connecting" => ["正在连接", "正在連線", "연결 중", "接続中"],
+            "Disconnected" => ["已断开", "已中斷連線", "연결 끊김", "切断済み"],
+            "Mount" => ["挂载", "掛載", "마운트", "マウント"],
+            "Stop" => ["停止", "停止", "중지", "停止"],
+            "Remove profile" => ["删除配置", "移除設定檔", "프로필 제거", "プロファイルを削除"],
+            _ => null
+        };
+        var culture = CultureInfo.CurrentUICulture;
+        while (!string.IsNullOrEmpty(culture.Name))
+        {
+            var index = culture.Name switch
+            {
+                "zh-Hans" => 0, "zh-Hant" => 1, "ko" => 2, "ja" => 3, _ => -1
+            };
+            if (index >= 0 && translations is not null) return translations[index];
+            culture = culture.Parent;
+        }
+        return english;
+    }
+}
