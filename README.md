@@ -32,4 +32,4 @@ For changes to mounts, describe how you verified drive visibility, read/write be
 - Provider icons, interactive onboarding, and cache tuning backed by reproducible benchmarks.
 - Feature research based on [RaiDrive documentation](https://docs.raidrive.com/), including network-drive mode, access options, and troubleshooting.
 
-evirdiar uses its own interface and branding. See [third-party notices](THIRD-PARTY.md) for dependency terms.
+evirdiar uses its own interface and branding. See [compatibility research](docs/compatibility.md) for findings and [third-party notices](THIRD-PARTY.md) for dependency terms.
