@@ -27,6 +27,7 @@ internal sealed class MainWindow : Window
     private readonly StackPanel editorForm;
     private Window? editor;
     private bool configuring;
+    private bool initialized;
     private Profile? editing;
 
     public MainWindow()
@@ -101,6 +102,8 @@ internal sealed class MainWindow : Window
         RenderRows();
         Opened += async (_, _) =>
         {
+            if (initialized) return;
+            initialized = true;
             try { await RefreshRemotes(); } catch (Exception ex) { status.Text = ex.Message; }
             timer.Start();
         };

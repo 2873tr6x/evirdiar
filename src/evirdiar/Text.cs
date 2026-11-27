@@ -27,6 +27,8 @@ internal static class Text
             "Connect" => ["连接", "連線", "연결", "接続"],
             "Disconnect" => ["断开", "中斷連線", "연결 끊기", "切断"],
             "Open" => ["打开", "開啟", "열기", "開く"],
+            "Open evirdiar" => ["打开 evirdiar", "開啟 evirdiar", "evirdiar 열기", "evirdiar を開く"],
+            "Exit" => ["退出", "結束", "종료", "終了"],
             "Remove profile" => ["删除配置", "移除設定檔", "프로필 제거", "プロファイルを削除"],
             _ => null
         };
