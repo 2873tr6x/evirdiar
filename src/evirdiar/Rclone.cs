@@ -46,6 +46,8 @@ internal sealed class Rclone : IDisposable
 
     private ProcessStartInfo Command(bool console, params string[] args)
     {
+        if (!File.Exists(Executable))
+            throw new InvalidOperationException(Text.Translate("rclone is missing. Reinstall evirdiar."));
         var command = new ProcessStartInfo(Executable)
         {
             CreateNoWindow = !console,

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -24,6 +25,9 @@ internal sealed class MainWindow : Window
     private readonly StackPanel rows = new() { Spacing = 8 };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock editorStatus = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock emptyDrives = new() { Text = Text.Translate("No drives yet") };
+    private readonly TextBlock remoteHint = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Button saveDrive;
     private readonly StackPanel editorForm;
     private Window? editor;
     private bool configuring;
@@ -54,25 +58,34 @@ internal sealed class MainWindow : Window
                     VerticalAlignment = VerticalAlignment.Center }
             }
         };
+        AutomationProperties.SetName(remote, Text.Translate("Storage"));
+        AutomationProperties.SetName(letter, Text.Translate("Drive letter"));
+        saveDrive = Action("Save drive", () => Run(SaveDrive));
+        saveDrive.IsEnabled = false;
+        remote.SelectionChanged += (_, _) => saveDrive.IsEnabled = remote.SelectedItem is string;
         editorForm = new StackPanel
         {
             Margin = new Thickness(24),
             Spacing = 10,
             Children =
             {
+                new TextBlock { Text = Text.Translate("Storage") },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
-                    Children = { remote, letter, Action("Configure storage", async () =>
+                    Children = { remote, Action("Configure storage", async () =>
                     {
                         if (configuring) return;
                         configuring = true;
                         try { await engine.ConfigureAsync(); await RefreshRemotes(); }
                         finally { configuring = false; }
                     }) } },
+                remoteHint,
+                new TextBlock { Text = Text.Translate("Drive letter") },
+                letter,
                 new TextBlock { Text = Evirdiar.Text.Translate("Proxy URL (optional)") }, proxy,
                 volumeLabel,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { readOnly, automatic, networkDrive } },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
-                    Children = { Action("Save drive", () => Run(SaveDrive)),
+                    Children = { saveDrive,
                         Action("Cancel", () => Run(() => editor?.Close())) } },
                 editorStatus
             }
@@ -95,7 +108,7 @@ internal sealed class MainWindow : Window
                 Margin = new Thickness(28), Spacing = 18,
                 Children = { heading, Action("Add a drive", () => OpenEditorAsync(null)), new Separator(),
                     new TextBlock { Text = Evirdiar.Text.Translate("Drives"), FontSize = 19,
-                    FontWeight = FontWeight.SemiBold }, rows, logon, status }
+                    FontWeight = FontWeight.SemiBold }, emptyDrives, rows, logon, status }
             }
         };
         foreach (var item in profiles.Where(p => p.Automatic)) retry[item.Drive] = DateTimeOffset.MinValue;
@@ -155,6 +168,7 @@ internal sealed class MainWindow : Window
         var selected = remote.SelectedItem as string ?? editing?.Remote;
         var remotes = await engine.ListRemotesAsync();
         remote.ItemsSource = remotes;
+        remoteHint.Text = remotes.Length == 0 ? Text.Translate("Configure storage to add your first connection.") : null;
         remote.SelectedIndex = selected is not null ? Array.IndexOf(remotes, selected) :
             remotes.Length > 0 ? 0 : -1;
     }
@@ -164,6 +178,7 @@ internal sealed class MainWindow : Window
         ResetForm();
         if (item is not null) BeginEdit(item);
         editorStatus.Text = null;
+        remoteHint.Text = remote.ItemCount == 0 ? Text.Translate("Configure storage to add your first connection.") : null;
         var dialog = new Window
         {
             Title = item is null ? Text.Translate("Add a drive") : $"{Text.Translate("Edit drive")} {item.Drive}",
@@ -267,6 +282,7 @@ internal sealed class MainWindow : Window
     private void RenderRows()
     {
         rows.Children.Clear();
+        emptyDrives.IsVisible = profiles.Count == 0;
         foreach (var item in profiles)
         {
             rows.Children.Add(new StackPanel
