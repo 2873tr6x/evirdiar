@@ -33,6 +33,9 @@ jobs:
             $version = $Matches[1]
           }
           ./installer/package.ps1 -Version $version
+          "EVIRDIAR_BUILD_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Smoke test installed mount
+        run: ./installer/smoke.ps1 -Version $env:EVIRDIAR_BUILD_VERSION
       - uses: actions/upload-artifact@v4
         with:
           name: evirdiar-windows-x64
